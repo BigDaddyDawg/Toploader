@@ -172,7 +172,6 @@
       return;
     }
 
-    const multiSet = lastResult.set_name === "Chase picks";
     list.innerHTML = cards
       .map(card => {
         const key = cardKeyFor(card);
@@ -181,7 +180,7 @@
         const img = card.image_small_url
           ? `<img class="card-image" src="${escapeHtml(card.image_small_url)}" alt="" loading="lazy">`
           : '<div class="card-image" aria-hidden="true"></div>';
-        const setLine = multiSet
+        const setLine = card.set_name && card.set_name !== lastResult.set_name
           ? `${escapeHtml(card.set_name || "")} · ${escapeHtml(card.rarity || "—")}`
           : escapeHtml(card.rarity || "—");
         return `
@@ -248,12 +247,9 @@
     // Prefer local catalogs for the big new sets (TCGCSV is incomplete / sealed-only).
     try {
       const local = await resolveFromCatalogFallback(q);
-      if (local && (local.set_name === "Delta Reign" || local.set_name === "Chase picks")) {
+      if (local && ["Delta Reign", "Chase picks", "30th Celebration"].includes(local.set_name)) {
         applyResult(local, { preselectChase: false });
         return;
-      }
-      if (local && local.set_name === "30th Celebration") {
-        // Try live first; fall back to local if thin.
       }
     } catch (_) {
       /* ignore */
@@ -277,21 +273,6 @@
     try {
       const result = await showSync.resolveSetCatalog(q);
       if (result.status === "ok" && (result.card_count || 0) > 0) {
-        // Merge local 30th seeds if live list is thin.
-        if (
-          /30th|celebration/i.test(result.set_name || q) &&
-          result.card_count < 40
-        ) {
-          try {
-            const local = await resolveFromCatalogFallback("30th Celebration");
-            if (local && local.card_count > result.card_count) {
-              applyResult(local, { preselectChase: false });
-              return;
-            }
-          } catch (_) {
-            /* ignore */
-          }
-        }
         applyResult(result, { preselectChase: false });
         return;
       }

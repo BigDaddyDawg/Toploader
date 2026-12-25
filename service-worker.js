@@ -1,4 +1,4 @@
-const CACHE_NAME = "chase-static-v28";
+const CACHE_NAME = "chase-static-v29";
 const CORE_ASSETS = [
   "./",
   "index.html",

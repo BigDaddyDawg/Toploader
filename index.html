@@ -2027,7 +2027,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="supabase-config.js?v=20"></script>
   <script src="show-sync.js?v=28"></script>
-  <script src="set-intake.js?v=28"></script>
+  <script src="set-intake.js?v=29"></script>
   <script>
     function initEnergySparks() {
       const canvas = document.getElementById("energy-sparks");
@@ -3746,7 +3746,7 @@
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("service-worker.js?v=28").then(reg => {
+        navigator.serviceWorker.register("service-worker.js?v=29").then(reg => {
           if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
           reg.update().catch(() => {});
         }).catch(() => {});
