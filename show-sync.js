@@ -10,6 +10,9 @@
 (function () {
   const BUYER_NAME_KEY = "toploader_buyer_name_v1";
   const HIDE_OWNED_KEY = "toploader_hide_bought_v1";
+  /** Last live wishlist + bought rows, so poor signal still shows the newest prices seen. */
+  const LIVE_CACHE_KEY = "chase_live_rows_v1";
+  const RETRY_MS = 20000;
 
   let client = null;
   let showDate = "";
@@ -23,6 +26,30 @@
   let channel = null;
   let priceJobPollTimer = 0;
   let onChangeCb = null;
+  let ownedRows = [];
+  let wishlistRows = [];
+  let connecting = false;
+  let retryTimer = 0;
+  let hasRows = false;
+
+  function saveLiveCache() {
+    try {
+      localStorage.setItem(
+        LIVE_CACHE_KEY,
+        JSON.stringify({ owned: ownedRows, wishlist: wishlistRows })
+      );
+    } catch (_) {}
+  }
+
+  function loadLiveCache() {
+    try {
+      const cached = JSON.parse(localStorage.getItem(LIVE_CACHE_KEY) || "null");
+      if (!Array.isArray(cached?.wishlist) || !Array.isArray(cached?.owned)) return;
+      ingestOwnedRows(cached.owned);
+      ingestWishlistRows(cached.wishlist);
+      hasRows = true;
+    } catch (_) {}
+  }
 
   function config() {
     return window.TOPLOADER_SUPABASE || {};
@@ -222,7 +249,8 @@
         "card_key,card_name,number,set_name,image_small_url,image_large_url,target_buy_gbp,floor_gbp,bought_by,bought_price_gbp,bought_at"
       );
     if (error) throw error;
-    ingestOwnedRows(data);
+    ownedRows = data || [];
+    ingestOwnedRows(ownedRows);
   }
 
   async function fetchWishlist() {
@@ -232,7 +260,8 @@
       .select("*")
       .order("added_at", { ascending: false });
     if (error) throw error;
-    ingestWishlistRows(data);
+    wishlistRows = data || [];
+    ingestWishlistRows(wishlistRows);
   }
 
   async function fetchPriceJobs() {
@@ -263,8 +292,43 @@
 
   async function refreshAll() {
     await Promise.all([fetchOwned(), fetchWishlist(), fetchPriceJobs()]);
+    hasRows = true;
+    saveLiveCache();
     notifyChange();
   }
+
+  /** Connect, or catch up after the phone was asleep or lost signal. */
+  async function reconnect() {
+    if (!client || connecting) return ready;
+    connecting = true;
+    try {
+      await refreshAll();
+      ready = true;
+      subscribe();
+    } catch (err) {
+      console.warn("Chase sync failed:", err);
+      ready = false;
+      scheduleRetry();
+    } finally {
+      connecting = false;
+    }
+    syncPriceJobPolling();
+    notifyChange();
+    return ready;
+  }
+
+  function scheduleRetry() {
+    if (retryTimer) return;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = 0;
+      if (document.visibilityState === "visible") reconnect();
+    }, RETRY_MS);
+  }
+
+  window.addEventListener("online", () => reconnect());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") reconnect();
+  });
 
   function subscribe() {
     if (!client || channel) return;
@@ -309,6 +373,8 @@
       const key = cardKey(card);
       if (key) cardIndex.set(key, card);
     });
+    loadLiveCache();
+    notifyChange();
     if (channel) {
       client?.removeChannel(channel);
       channel = null;
@@ -327,25 +393,7 @@
 
     const cfg = config();
     client = window.supabase.createClient(cfg.url.trim(), cfg.anonKey.trim());
-    try {
-      await refreshAll();
-      // One-time bridge: if live wishlist is empty, seed it from the morning snapshot
-      // so Add-set mode doesn't blank the existing floors.json chase list.
-      if (wishlistMap.size === 0) {
-        const seed = (snapshot?.cards || []).filter(c => Number(c.watchlist_status) === 1 && !isOwned(c));
-        if (seed.length) {
-          await addWishlistCards(seed, "snapshot");
-        }
-      }
-      subscribe();
-      ready = true;
-      notifyChange();
-      return true;
-    } catch (err) {
-      console.warn("Chase sync init failed:", err);
-      notifyChange();
-      return false;
-    }
+    return reconnect();
   }
 
   function isOwned(card) {
@@ -406,7 +454,10 @@
 
   async function addWishlistCards(cards, addedBy = "") {
     if (!client) return { ok: false, error: "Sync not ready" };
-    const rows = (cards || [])
+    const wanted = (cards || []).filter(card => !wishlistMap.has(cardKey(card)));
+    const already = (cards || []).length - wanted.length;
+    if (already && !wanted.length) return { ok: true, count: 0, already };
+    const rows = wanted
       .map(card => {
         const name = String(card.card_name || card.card || card.name || "").trim();
         const number = String(card.number || "").trim();
@@ -449,7 +500,7 @@
       });
     });
     notifyChange();
-    return { ok: true, count: rows.length };
+    return { ok: true, count: rows.length, already };
   }
 
   async function markPurchased(card) {
@@ -463,7 +514,9 @@
       if (!name) return { ok: false, error: "Name required" };
     }
 
-    const meta = cardIndex.get(key) || wishlistMap.get(key) || card || {};
+    // Live row first: the snapshot can hold an older price.
+    const saved = wishlistRows.find(r => String(r.card_key || "").trim() === key) || null;
+    const meta = wishlistMap.get(key) || cardIndex.get(key) || card || {};
     const row = {
       card_key: key,
       card_name: String(meta.card || meta.card_name || card.card || "").slice(0, 200),
@@ -487,7 +540,19 @@
     ownedMap.set(key, { ...row, card: row.card_name, bought_price_gbp: null });
     wishlistMap.delete(key);
     notifyChange();
-    return { ok: true };
+    return { ok: true, saved };
+  }
+
+  /** Put a card marked bought by mistake back on the list with its price. */
+  async function undoPurchase(saved) {
+    if (!client || !saved) return { ok: false, error: "Could not undo" };
+    const { error } = await client
+      .from("toploader_wishlist_cards")
+      .upsert(saved, { onConflict: "card_key" });
+    if (error) return { ok: false, error: error.message };
+    const result = await unmarkPurchased(saved);
+    if (result.ok) await refreshAll().catch(() => {});
+    return result;
   }
 
   async function unmarkPurchased(card) {
@@ -627,7 +692,7 @@
       return { ok: true, queued: false, reason: "fresh" };
     }
 
-    const meta = cardIndex.get(key) || existing || card || {};
+    const meta = wishlistMap.get(key) || cardIndex.get(key) || card || {};
     const name = String(meta.card || meta.card_name || card.card || "").trim();
     const number = String(meta.number || card.number || "").trim();
     const setName = String(meta.set_name || card.set_name || "").trim();
@@ -707,6 +772,54 @@
     return { ok: true, queued: true };
   }
 
+  /** Queue many cards at once and start enough workers to share them. */
+  async function requestPriceChecks(cards) {
+    if (!client || !ready) return { ok: false, error: "No connection" };
+    const wanted = new Map();
+    (cards || []).forEach(card => {
+      const key = cardKey(card);
+      if (key && !isJobActive(priceJobFor(key))) wanted.set(key, card);
+    });
+    if (!wanted.size) return { ok: true, count: 0 };
+
+    const { data: active, error: activeErr } = await client
+      .from("toploader_price_jobs")
+      .select("card_key")
+      .in("status", ["pending", "running"]);
+    if (activeErr) return { ok: false, error: activeErr.message };
+    (active || []).forEach(row => wanted.delete(String(row.card_key || "").trim()));
+
+    const rows = [...wanted].map(([key, card]) => {
+      const name = String(card.card || card.card_name || "").trim();
+      const number = String(card.number || "").trim();
+      const setName = String(card.set_name || "").trim();
+      return {
+        card_key: key,
+        card_name: name.slice(0, 200),
+        number: number.slice(0, 40),
+        set_name: setName.slice(0, 200),
+        scrape_query: (
+          String(card.scrape_query || "").trim() || [name, setName, number].join(" ")
+        ).slice(0, 400),
+        job_type: "card",
+        status: "pending",
+      };
+    });
+    if (rows.length) {
+      const { data: inserted, error } = await client
+        .from("toploader_price_jobs")
+        .insert(rows)
+        .select("id,card_key,status,requested_at");
+      if (error) return { ok: false, error: error.message };
+      ingestPriceJobRows(inserted);
+    }
+    // Each worker takes up to 20 cards; more workers finish a long list sooner.
+    const workers = Math.min(4, Math.max(1, Math.ceil(rows.length / 10)));
+    for (let i = 0; i < workers; i += 1) wakePriceWorker("");
+    notifyChange();
+    return { ok: true, count: rows.length };
+  }
+
   async function resolveSetCatalog(query) {
     const fn = catalogFunctionUrl();
     if (!fn) return { status: "error", message: "Supabase not configured" };
@@ -735,6 +848,7 @@
     wishlistList,
     addWishlistCards,
     requestPriceCheck,
+    requestPriceChecks,
     priceJobFor,
     resolveSetCatalog,
     makeCardKey,
@@ -745,6 +859,9 @@
     statusText,
     statusClass,
     isReady: () => ready,
+    isConnecting: () => connecting,
+    hasRows: () => hasRows,
+    undoPurchase,
     markPurchased,
     unmarkPurchased,
     wireListActions,

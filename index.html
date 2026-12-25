@@ -875,6 +875,97 @@
     .card-actions .btn-refresh { background: #2563eb; }
     .card-actions .btn-bought { background: #1fad6a; }
     .card-actions button:disabled { opacity: 0.55; cursor: wait; }
+    .card-actions .btn-refresh { font-size: 0.98rem; }
+    .price-age {
+      margin: 0;
+      font-size: 0.86rem;
+      font-weight: 700;
+      line-height: 1.35;
+      color: #147a48;
+    }
+    .price-age span {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .price-age.is-old { color: #a3480b; }
+    .why-price {
+      margin: 6px 0 -4px;
+      font-size: 0.86rem;
+      line-height: 1.45;
+      color: #3d4f72;
+    }
+    .why-price summary {
+      padding: 6px 0;
+      font-weight: 800;
+      color: #1d4ed8;
+      cursor: pointer;
+    }
+    .why-price p { margin: 2px 0 0; }
+    #viewWishlist .freshness .fresh-label {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    #viewWishlist .freshness .fresh-when {
+      margin: 2px 0 6px;
+      font-family: var(--font-brand);
+      font-size: 1.6rem;
+      font-weight: 700;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+    #viewWishlist .freshness .fresh-detail { color: #147a48; }
+    #viewWishlist .freshness .fresh-detail.is-old { color: #a3480b; }
+    #viewWishlist .freshness .fresh-offline { margin-top: 6px; color: #b91c1c; }
+    .fresh-btn {
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px 10px;
+      border: 0;
+      border-radius: 14px;
+      background: #2563eb;
+      color: #fff;
+      font-family: var(--font-brand);
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .fresh-btn:disabled { opacity: 0.55; }
+    #addSetFilters { grid-template-columns: 1fr; }
+    #addSetActions { align-items: center; }
+    #addSetAddBtn { grid-column: 1 / -1; }
+    .have-label {
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: #147a48;
+      text-align: right;
+    }
+    .toast {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+      z-index: 70;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #1a2744;
+      color: #fff;
+      font-weight: 700;
+    }
+    .toast button {
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 10px;
+      background: #fff;
+      color: #1a2744;
+      font: inherit;
+      font-weight: 800;
+    }
     .big-primary {
       width: 100%;
       padding: 16px 12px !important;
@@ -1287,9 +1378,6 @@
     #viewWishlist .view-intro {
       margin-bottom: 10px;
       padding: 12px 14px;
-    }
-    #viewWishlist .view-intro p {
-      display: none;
     }
     #listOwned .wish-row {
       display: grid;
@@ -1786,11 +1874,7 @@
   </div>
 
   <div id="viewWishlist" class="view active">
-    <section class="view-intro">
-      <h2>Cards I want</h2>
-      <p>Pay up to the price shown. Refresh it if you want a new one. Tap I bought this when you get the card.</p>
-      <span class="intro-count" id="wishlistIntroCount">Loading…</span>
-    </section>
+    <section class="view-intro freshness" id="freshness" aria-live="polite" hidden></section>
     <div class="toolbar">
       <input type="search" id="searchWishlist" placeholder="Find a card" autocomplete="off">
       <div class="filters wishlist-filters">
@@ -1801,6 +1885,7 @@
           <option value="set">Set by set</option>
           <option value="price-high">Highest price</option>
           <option value="price-low">Lowest price</option>
+          <option value="oldest">Oldest price first</option>
         </select>
       </div>
     </div>
@@ -1935,12 +2020,14 @@
     </section>
   </div>
 
+  <div id="toast" class="toast" role="status" hidden></div>
+
   <div id="wishlistActionBar" class="wishlist-action-bar" hidden aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="supabase-config.js?v=20"></script>
-  <script src="show-sync.js?v=21"></script>
-  <script src="set-intake.js?v=26"></script>
+  <script src="show-sync.js?v=28"></script>
+  <script src="set-intake.js?v=28"></script>
   <script>
     function initEnergySparks() {
       const canvas = document.getElementById("energy-sparks");
@@ -2029,11 +2116,9 @@
       const floorsByKey = new Map(
         floors.map(c => [String(c.card_key || "").trim(), c]).filter(([k]) => k)
       );
-      const syncReady = window.showSync
-        && showSync.isConfigured()
-        && typeof showSync.isReady === "function"
-        && showSync.isReady();
-      const remote = syncReady ? showSync.wishlistList() : [];
+      // Live rows, or the last ones this phone saw when there is no signal.
+      const haveRows = Boolean(window.showSync && showSync.hasRows());
+      const remote = haveRows ? showSync.wishlistList() : [];
       const remoteKeys = new Set(remote.map(w => String(w.card_key || "").trim()).filter(Boolean));
 
       // Prefer live phone prices from Supabase over the static snapshot.
@@ -2060,8 +2145,8 @@
         };
       });
 
-      // Keep snapshot wishlist cards that are not yet in Supabase (and not owned).
-      const fromFloors = floors
+      // The snapshot only fills in for a phone that has never been online.
+      const fromFloors = haveRows ? [] : floors
         .filter(c => Number(c.watchlist_status) === 1)
         .filter(c => {
           const key = String(c.card_key || "").trim();
@@ -2326,6 +2411,7 @@
         renderPriceCheckBar();
         updateChecksTabBadge();
         refreshLiveStatus();
+        renderFreshness();
         if (activeView === "checks") renderChecks();
         else if (activeView === "wishlist") updateMeta();
       }, 1000);
@@ -2385,7 +2471,11 @@
     function renderPriceCheckBar() {
       const bar = document.getElementById("priceCheckBar");
       if (!bar) return;
-      const summary = checkSummary(checkRows());
+      const allRows = checkRows();
+      const roundStart = Math.min(
+        ...allRows.filter(r => r.info.resolved === "checking").map(r => r.job.startedAt)
+      ) - 60 * 1000;
+      const summary = checkSummary(allRows.filter(r => r.job.startedAt >= roundStart));
       updateChecksTabBadge();
       if (!summary.running && !summary.queued) {
         bar.hidden = true;
@@ -2760,6 +2850,144 @@
       return "wishlist";
     }
 
+    const OLD_PRICE_MS = 48 * 60 * 60 * 1000;
+
+    function ukDay(date) {
+      return date.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    }
+
+    /** When a price was last checked, in words: { when, ago, old } or null. */
+    function priceAge(raw) {
+      const at = parseJobTime(raw);
+      if (!at) return null;
+      const date = new Date(at);
+      const now = Date.now();
+      const ms = Math.max(0, now - at);
+      const time = date.toLocaleTimeString("en-GB", {
+        timeZone: "Europe/London", hour: "2-digit", minute: "2-digit",
+      });
+      const dayDiff = Math.round((Date.parse(ukDay(new Date(now))) - Date.parse(ukDay(date))) / 86400000);
+      const sameYear = ukDay(date).slice(0, 4) === ukDay(new Date(now)).slice(0, 4);
+      const day = dayDiff <= 0 ? "Today"
+        : dayDiff === 1 ? "Yesterday"
+        : date.toLocaleDateString("en-GB", {
+            timeZone: "Europe/London", day: "numeric", month: "short",
+            ...(sameYear ? {} : { year: "numeric" }),
+          });
+      const plural = (n, unit) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+      const mins = Math.floor(ms / 60000);
+      const ago = mins < 1 ? "just now"
+        : mins < 60 ? plural(mins, "min")
+        : dayDiff < 1 || mins < 12 * 60 ? plural(Math.floor(mins / 60), "hour")
+        : plural(Math.max(1, dayDiff), "day");
+      return { at, when: `${day}, ${time}`, ago, old: ms > OLD_PRICE_MS };
+    }
+
+    function hasPriceValue(card) {
+      const n = Number(card.target_buy_gbp);
+      return Number.isFinite(n) && n > 0;
+    }
+
+    function needsNewPrice(card) {
+      const age = priceAge(card.updated_at_utc);
+      return !hasPriceValue(card) || !age || age.old;
+    }
+
+    function priceAgeHtml(card) {
+      if (!hasPriceValue(card)) return "";
+      const age = priceAge(card.updated_at_utc);
+      if (!age) return '<p class="price-age is-old">Not known when this was checked</p>';
+      return `<p class="price-age ${age.old ? "is-old" : ""}">
+        <span>Price updated</span>
+        <strong>${escapeHtml(age.when)}</strong> · ${escapeHtml(age.ago)}
+      </p>`;
+    }
+
+    /** Panel above the list: when prices were last checked, and which are old. */
+    function renderFreshness() {
+      const panel = document.getElementById("freshness");
+      if (!panel || !snapshotData) return;
+      const cards = activeWishlistCards();
+      const ages = cards.filter(hasPriceValue).map(c => priceAge(c.updated_at_utc)).filter(Boolean);
+      panel.hidden = !cards.length;
+      if (!cards.length) return;
+      const ready = Boolean(window.showSync && showSync.isReady());
+      const offline = !ready && !(window.showSync && showSync.isConnecting());
+      const waiting = cards.filter(needsNewPrice);
+      const toRefresh = waiting.filter(c => !cardIsRefreshing(c));
+      const newest = ages.reduce((a, b) => (!a || b.at > a.at ? b : a), null);
+      const oldest = ages.reduce((a, b) => (!a || b.at < a.at ? b : a), null);
+
+      let detail = "";
+      if (waiting.length) {
+        detail = `${waiting.length} of ${cards.length} prices ${waiting.length === 1 ? "needs" : "need"} refreshing.`;
+        if (oldest && oldest.old) detail += ` The oldest is from ${oldest.when.split(",")[0]}.`;
+      } else if (oldest) {
+        detail = `Every price is up to date. The oldest was checked ${oldest.ago}.`;
+      }
+      const html = `
+        <p class="fresh-label">Prices last updated</p>
+        <p class="fresh-when">${newest ? escapeHtml(newest.when) : "Not yet"}</p>
+        <p class="fresh-detail ${waiting.length ? "is-old" : ""}">${escapeHtml(detail)}</p>
+        ${offline ? '<p class="fresh-offline">No connection. Showing the last prices saved on this phone.</p>' : ""}
+        ${toRefresh.length && !offline
+          ? `<button type="button" class="fresh-btn" id="refreshOldBtn"${ready ? "" : " disabled"}>Refresh ${toRefresh.length === 1 ? "1 price" : `these ${toRefresh.length} prices`}</button>`
+          : ""}
+      `;
+      if (panel.dataset.html === html) return;
+      panel.dataset.html = html;
+      panel.innerHTML = html;
+      document.getElementById("refreshOldBtn")?.addEventListener("click", event => {
+        event.currentTarget.disabled = true;
+        startPriceChecks(toRefresh);
+      });
+    }
+
+    async function startPriceChecks(cards) {
+      const keys = cards.map(cardKeyOf);
+      cards.forEach(card => rememberPriceCheckStart(card, "checking", { save: false }));
+      savePriceChecks();
+      rerenderActiveView();
+      let result;
+      try {
+        result = await showSync.requestPriceChecks(cards);
+      } catch (_) {
+        result = { ok: false };
+      }
+      if (!result.ok) {
+        keys.forEach(key => {
+          const job = priceChecks.get(key);
+          if (job) priceChecks.set(key, { ...job, status: "error", finishedAt: Date.now() });
+        });
+        savePriceChecks();
+        showToast("Could not start the refresh. Check your signal and try again.");
+      }
+      rerenderActiveView();
+    }
+
+    let toastTimer = 0;
+    function showToast(text, actionLabel = "", onAction = null) {
+      const toast = document.getElementById("toast");
+      if (!toast) return;
+      toast.innerHTML = `<span>${escapeHtml(text)}</span>${
+        actionLabel ? `<button type="button">${escapeHtml(actionLabel)}</button>` : ""}`;
+      toast.hidden = false;
+      const hide = () => { toast.hidden = true; };
+      toast.querySelector("button")?.addEventListener("click", () => {
+        hide();
+        onAction?.();
+      });
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(hide, 9000);
+    }
+
+    // Keep "3 hours ago" honest while the app stays open.
+    window.setInterval(() => {
+      if (snapshotData && activeView === "wishlist" && document.visibilityState === "visible") {
+        renderWishlist();
+      }
+    }, 60000);
+
     function updateMeta() {
       const meta = document.getElementById("meta");
       if (!meta || !snapshotData) return;
@@ -2839,11 +3067,8 @@
     }
 
     function isStale(card) {
-      const raw = card.updated_at_utc;
-      if (!raw) return true;
-      const d = new Date(raw);
-      if (!Number.isFinite(d.getTime())) return true;
-      return (Date.now() - d.getTime()) > 1000 * 60 * 60 * 48;
+      const age = priceAge(card.updated_at_utc);
+      return !age || age.old;
     }
 
     function buyTiming(card) {
@@ -3169,11 +3394,12 @@
         const job = priceChecks.get(key);
         const checking = isLiveWorkerJob(key)
           || (job && resolvedCheckStatus(job) === "checking");
-        const failed = !checking && job && resolvedCheckStatus(job) === "error";
+        const failed = !checking
+          && (el.dataset.failed === "1" || (job && resolvedCheckStatus(job) === "error"));
         const text = checking
           ? "Refreshing the price…"
           : failed
-            ? "Could not refresh. Tap Refresh price."
+            ? "The last check didn’t find a new price."
             : "";
         el.hidden = !text;
         if (text && el.textContent !== text) el.textContent = text;
@@ -3183,6 +3409,7 @@
         const job = priceChecks.get(key);
         const checking = isLiveWorkerJob(key)
           || (job && resolvedCheckStatus(job) === "checking");
+        if (!window.showSync || !showSync.isReady()) return;
         btn.disabled = checking;
         const label = checking ? "Refreshing…" : (btn.dataset.idleLabel || "Refresh price");
         if (btn.textContent !== label) btn.textContent = label;
@@ -3192,15 +3419,13 @@
     function renderWishlist() {
       const cards = activeWishlistCards();
       const setSelect = document.getElementById("setFilterWishlist");
-      const intro = document.getElementById("wishlistIntroCount");
-      if (intro) {
-        intro.textContent = cards.length
-          ? `${cards.length} card${cards.length === 1 ? "" : "s"}`
-          : "No cards yet";
-      }
       if (setSelect) fillSetOptions(setSelect, cards);
+      renderFreshness();
 
       function apply() {
+        const openWhy = new Set(
+          [...document.querySelectorAll("#listWishlist details[open]")].map(el => el.dataset.why)
+        );
         const q = (document.getElementById("searchWishlist")?.value || "").trim().toLowerCase();
         const setVal = setSelect ? setSelect.value : "";
         let filtered = cards.slice();
@@ -3217,6 +3442,10 @@
           return Number.isFinite(n) && n > 0 ? n : null;
         };
         filtered.sort((a, b) => {
+          if (sortVal === "oldest") {
+            const diff = parseJobTime(a.updated_at_utc) - parseJobTime(b.updated_at_utc);
+            if (diff) return diff;
+          }
           if (sortVal === "price-high" || sortVal === "price-low") {
             const pa = priceOrLast(a);
             const pb = priceOrLast(b);
@@ -3246,7 +3475,9 @@
           const key = cardKeyOf(card);
           const refreshing = cardIsRefreshing(card);
           const priceNumber = Number(card.target_buy_gbp);
-          const hasPrice = Number.isFinite(priceNumber) && priceNumber > 0;
+          const hasPrice = hasPriceValue(card);
+          const failed = !refreshing && String(card.price_status || "").toLowerCase() === "error";
+          const why = hasPrice ? String(card.floor_justification || "").trim() : "";
           const price = hasPrice ? moneyWishlist(priceNumber) : "No price yet";
           const refreshLabel = refreshing ? "Refreshing…" : (hasPrice ? "Refresh price" : "Get price");
           return `
@@ -3257,16 +3488,19 @@
                   <h2>${escapeHtml(card.card || "Card")} <span style="color:var(--muted)">#${escapeHtml(card.number || "")}</span></h2>
                   <p class="wish-set-line">${escapeHtml(card.set_name || "Unknown set")}${recommendationLabel(card)}</p>
                   <p class="pay-up"><span>Pay up to</span>${escapeHtml(price)}</p>
-                  <p class="live-status" data-live-status="${escapeHtml(key)}" ${refreshing ? "" : "hidden"}>Refreshing the price…</p>
+                  ${priceAgeHtml(card)}
+                  <p class="live-status" data-live-status="${escapeHtml(key)}" data-failed="${failed ? "1" : ""}" ${refreshing ? "" : "hidden"}>Refreshing the price…</p>
                 </div>
               </div>
+              ${why ? `<details class="why-price" data-why="${escapeHtml(key)}"${openWhy.has(key) ? " open" : ""}><summary>Why this price?</summary><p>${escapeHtml(why)}</p></details>` : ""}
               <div class="card-actions">
-                <button type="button" class="btn-refresh" data-refresh="${escapeHtml(key)}" data-idle-label="${hasPrice ? "Refresh price" : "Get price"}"${refreshing || !ready ? " disabled" : ""}>${ready ? refreshLabel : "Connecting…"}</button>
+                <button type="button" class="btn-refresh" data-refresh="${escapeHtml(key)}" data-idle-label="${hasPrice ? "Refresh price" : "Get price"}"${refreshing || !ready ? " disabled" : ""}>${ready || refreshing ? refreshLabel : (showSync.isConnecting() ? "Connecting…" : "No signal")}</button>
                 <button type="button" class="btn-bought" data-bought="${escapeHtml(key)}"${!ready ? " disabled" : ""}>I bought this</button>
               </div>
             </article>
           `;
         }).join("");
+        refreshLiveStatus();
         list.querySelectorAll("[data-refresh]").forEach(btn => {
           btn.addEventListener("click", () => {
             const card = filtered.find(c => cardKeyOf(c) === btn.dataset.refresh);
@@ -3286,6 +3520,10 @@
               window.alert(result.error);
               return;
             }
+            showToast(`${name} marked as bought.`, result.saved ? "Undo" : "", async () => {
+              const undone = await showSync.undoPurchase(result.saved);
+              if (!undone.ok) showToast("Could not undo that. Check your signal.");
+            });
             renderWishlist();
           });
         });
@@ -3508,7 +3746,7 @@
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("service-worker.js?v=27").then(reg => {
+        navigator.serviceWorker.register("service-worker.js?v=28").then(reg => {
           if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
           reg.update().catch(() => {});
         }).catch(() => {});
@@ -3528,13 +3766,20 @@
     }
 
     loadSnapshot()
+      .catch(err => {
+        // Live prices don't need the snapshot, so only give up if there is no sync either.
+        if (window.showSync && showSync.isConfigured()) return { cards: [] };
+        throw err;
+      })
       .then(async data => {
         snapshotData = data;
+        // Show saved prices at once; live ones replace them when they arrive.
+        setView(parseHash());
         if (window.showSync) {
           await showSync.init(data);
           applyHideBoughtToggle();
         }
-        setView(parseHash());
+        rerenderActiveView();
       })
       .catch(err => {
         document.getElementById("meta").textContent = "Could not load floors.json";

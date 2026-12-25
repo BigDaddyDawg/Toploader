@@ -16,7 +16,7 @@ Old bookmarks to `wishlist.html` redirect to `#wishlist`.
 
 ## How it works
 
-The phone app is the product. Tap a card, then **Check price** for a live max buy. Hit **Purchased** when you buy it. Add sets from the phone. Prices update on the phone over live sync — you do not run a laptop batch to use the app.
+The phone app is the product. Each card shows its max buy and when that price was last updated. Tap **Refresh price**, or refresh every old price with one button. Hit **Purchased** when you buy it. Add sets from the phone. Prices update on the phone over live sync — you do not run a laptop batch to use the app.
 
 A background worker (GitHub Actions) scrapes solds and writes prices into Supabase. The phone reads those live numbers. `floors.json` is a cache for poor signal.
 

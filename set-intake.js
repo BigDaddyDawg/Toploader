@@ -52,6 +52,13 @@
     return `${String(card.name || "").toLowerCase()}|${card.number}|${String(set || "").toLowerCase()}`;
   }
 
+  /** Why a card can't be ticked: it is already on the list, or already bought. */
+  function haveLabel(key) {
+    if (window.showSync?.isOwned?.({ card_key: key })) return "Bought";
+    if (window.showSync?.isWishlisted?.({ card_key: key })) return "On your list";
+    return "";
+  }
+
   function statusEl() {
     return document.getElementById("addSetStatus");
   }
@@ -169,6 +176,7 @@
     list.innerHTML = cards
       .map(card => {
         const key = cardKeyFor(card);
+        const have = haveLabel(key);
         const checked = selected.has(key) ? "checked" : "";
         const img = card.image_small_url
           ? `<img class="card-image" src="${escapeHtml(card.image_small_url)}" alt="" loading="lazy">`
@@ -184,7 +192,11 @@
                 <h2>${escapeHtml(card.name)} <span style="color:var(--muted)">#${escapeHtml(card.number)}</span></h2>
                 <p class="wish-set-line">${setLine}</p>
               </div>
-              <input type="checkbox" ${checked} data-add-set-key="${escapeHtml(key)}" aria-label="Select ${escapeHtml(card.name)}">
+              ${
+                have
+                  ? `<span class="have-label">${have}</span>`
+                  : `<input type="checkbox" ${checked} data-add-set-key="${escapeHtml(key)}" aria-label="Select ${escapeHtml(card.name)}">`
+              }
             </div>
           </label>
         `;
@@ -343,10 +355,12 @@
       return;
     }
     setStatus(
-      `Added ${result.count} card${result.count === 1 ? "" : "s"}. They’re on My cards now.`
+      `Added ${result.count} card${result.count === 1 ? "" : "s"}. Looking up prices now.`
     );
     selected = new Set();
-    updateSelectedCount();
+    renderPicker();
+    // Look the prices up straight away instead of one "Get price" tap per card.
+    showSync.requestPriceChecks(rows).catch(() => {});
     if (typeof window.chaseOnWishlistChanged === "function") {
       window.chaseOnWishlistChanged();
     }
@@ -367,7 +381,8 @@
       ) {
         return;
       }
-      selected.add(cardKeyFor(card));
+      const key = cardKeyFor(card);
+      if (!haveLabel(key)) selected.add(key);
     });
     renderPicker();
   }

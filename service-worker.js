@@ -1,4 +1,4 @@
-const CACHE_NAME = "chase-static-v27";
+const CACHE_NAME = "chase-static-v28";
 const CORE_ASSETS = [
   "./",
   "index.html",
@@ -14,17 +14,37 @@ const CORE_ASSETS = [
   "set-intake.js",
 ];
 
+/** The sync library lives on a CDN; without a copy the app can't start offline. */
+const CDN_HOSTS = ["cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"];
+/** At a busy show the signal can hang for a minute, so give up and use the copy. */
+const NETWORK_WAIT_MS = 5000;
+
+/** Drop ?v= / ?timestamp so each file has one saved copy, always the newest. */
+function cacheKeyFor(request) {
+  const url = new URL(request.url);
+  return url.origin === location.origin ? url.origin + url.pathname : request.url;
+}
+
 /** Network-first with offline fallback — keeps HTML/JS fresh after publishes. */
-function networkFirst(request, fallbackUrl) {
-  return fetch(request)
-    .then(response => {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-      return response;
-    })
-    .catch(() =>
-      caches.match(request).then(cached => cached || (fallbackUrl ? caches.match(fallbackUrl) : undefined))
-    );
+async function networkFirst(request, fallbackUrl) {
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKeyFor(request);
+  const network = fetch(request).then(response => {
+    if (response.ok || response.type === "opaque") cache.put(key, response.clone());
+    return response;
+  });
+  const saved = async () =>
+    (await cache.match(key)) || (fallbackUrl ? cache.match(fallbackUrl) : undefined);
+  try {
+    const slow = new Promise(resolve => setTimeout(resolve, NETWORK_WAIT_MS, null));
+    const first = await Promise.race([network, slow]);
+    if (first) return first;
+    return (await saved()) || (await network);
+  } catch (err) {
+    const copy = await saved();
+    if (copy) return copy;
+    throw err;
+  }
 }
 
 self.addEventListener("install", event => {
@@ -54,7 +74,12 @@ self.addEventListener("activate", event => {
 
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
-  if (url.origin !== location.origin || event.request.method !== "GET") return;
+  if (event.request.method !== "GET") return;
+  if (CDN_HOSTS.includes(url.hostname)) {
+    event.respondWith(networkFirst(event.request));
+    return;
+  }
+  if (url.origin !== location.origin) return;
 
   const path = url.pathname;
   const isHtmlNav =
