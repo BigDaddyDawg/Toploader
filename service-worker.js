@@ -1,4 +1,4 @@
-const CACHE_NAME = "chase-static-v30";
+const CACHE_NAME = "chase-static-v31";
 const CORE_ASSETS = [
   "./",
   "index.html",
@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   "manifest.webmanifest",
   "icon.svg",
   "supabase-config.js",
+  "family-vault-auth.js",
   "show-sync.js",
   "set-intake.js",
 ];
@@ -101,6 +102,7 @@ self.addEventListener("fetch", event => {
   }
 
   if (
+    path.endsWith("/family-vault-auth.js") ||
     path.endsWith("/show-sync.js") ||
     path.endsWith("/set-intake.js") ||
     path.endsWith("/supabase-config.js") ||

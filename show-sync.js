@@ -392,7 +392,12 @@
     }
 
     const cfg = config();
-    client = window.supabase.createClient(cfg.url.trim(), cfg.anonKey.trim());
+    const anonKey = cfg.anonKey.trim();
+    client = window.supabase.createClient(cfg.url.trim(), anonKey, {
+      // Signed in with the shared family login; falls back to the public key when signed out.
+      accessToken: async () =>
+        (window.FamilyVaultAuth ? await window.FamilyVaultAuth.token() : null) || anonKey,
+    });
     return reconnect();
   }
 
