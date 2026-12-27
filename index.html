@@ -933,8 +933,28 @@
     }
     .fresh-btn:disabled { opacity: 0.55; }
     #addSetFilters { grid-template-columns: 1fr; }
-    #addSetActions { align-items: center; }
-    #addSetAddBtn { grid-column: 1 / -1; }
+    /* Stays above the tabs, so Add is in reach however far down the list the tick was. */
+    .add-set-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+      z-index: 40;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px 12px;
+      background: rgba(255, 255, 255, 0.97);
+      border-top: 1px solid rgba(26, 39, 68, 0.08);
+      box-shadow: 0 -14px 36px rgba(26, 39, 68, 0.12);
+    }
+    .add-set-bar .stats { margin: 0; font-weight: 800; }
+    .add-set-bar .big-primary,
+    .add-set-bar .add-set-error { grid-column: 1 / -1; }
+    .add-set-bar .big-primary:disabled { opacity: 0.6; }
+    .add-set-error { margin: 0; color: #b91c1c; font-weight: 700; }
+    #viewAddSet.has-ticks { padding-bottom: 140px; }
     .have-label {
       font-size: 0.78rem;
       font-weight: 800;
@@ -1306,7 +1326,7 @@
       height: 1.75rem;
     }
     #addSetStatus.error {
-      color: #fca5a5;
+      color: #b91c1c;
     }
     #listWishlist .wish-row .card-image {
       display: block;
@@ -1904,7 +1924,7 @@
   <div id="viewAddSet" class="view">
     <section class="view-intro">
       <h2>Add cards</h2>
-      <p>Tap a set, or type a set name. Tick the cards you want, then tap Add these cards.</p>
+      <p>Tap a set, or type a set name. Tick the cards you want, then tap the blue Add button.</p>
     </section>
     <div class="toolbar">
       <div class="add-set-quick" id="addSetQuick" aria-label="Sets"></div>
@@ -1915,14 +1935,14 @@
         <input type="checkbox" id="addSetChaseOnly" hidden>
         <input type="search" id="addSetCardSearch" placeholder="Find a card in this set" autocomplete="off">
       </div>
-      <div class="filters wishlist-filters" id="addSetActions" hidden>
-        <span class="stats" id="addSetSelectedCount">0 ticked</span>
-        <button type="button" class="toggle-btn" id="addSetSelectVisible" hidden>Tick all shown</button>
-        <button type="button" class="toggle-btn" id="addSetClearSel">Untick all</button>
-        <button type="button" class="toggle-btn active big-primary" id="addSetAddBtn">Add these cards</button>
-      </div>
     </div>
     <div id="listAddSet" class="list"></div>
+    <div class="add-set-bar" id="addSetActions" hidden>
+      <p class="add-set-error" id="addSetError" role="alert" hidden></p>
+      <span class="stats" id="addSetSelectedCount">0 cards ticked</span>
+      <button type="button" class="toggle-btn" id="addSetClearSel">Untick all</button>
+      <button type="button" class="toggle-btn active big-primary" id="addSetAddBtn">Add cards</button>
+    </div>
   </div>
 
   <div id="viewOwned" class="view" hidden aria-hidden="true">
@@ -2027,7 +2047,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="supabase-config.js?v=20"></script>
   <script src="show-sync.js?v=28"></script>
-  <script src="set-intake.js?v=29"></script>
+  <script src="set-intake.js?v=30"></script>
   <script>
     function initEnergySparks() {
       const canvas = document.getElementById("energy-sparks");
@@ -3717,8 +3737,14 @@
       apply();
     }
 
-    document.getElementById("tabWishlist")?.addEventListener("click", () => setView("wishlist"));
-    document.getElementById("tabAddSet")?.addEventListener("click", () => setView("add-set"));
+    document.getElementById("tabWishlist")?.addEventListener("click", () => {
+      setView("wishlist");
+      window.scrollTo({ top: 0, behavior: "instant" });
+    });
+    document.getElementById("tabAddSet")?.addEventListener("click", () => {
+      setView("add-set");
+      window.scrollTo({ top: 0, behavior: "instant" });
+    });
     document.querySelectorAll("[data-signal]").forEach(btn => {
       btn.addEventListener("click", () => {
         wishlistSignalFilter = btn.dataset.signal || "";
@@ -3729,6 +3755,7 @@
     window.chaseOnWishlistChanged = () => {
       if (snapshotData) {
         setView("wishlist");
+        window.scrollTo({ top: 0, behavior: "instant" });
       }
     };
     if (window.chaseSetIntake) chaseSetIntake.wire();
@@ -3746,7 +3773,7 @@
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("service-worker.js?v=29").then(reg => {
+        navigator.serviceWorker.register("service-worker.js?v=30").then(reg => {
           if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
           reg.update().catch(() => {});
         }).catch(() => {});

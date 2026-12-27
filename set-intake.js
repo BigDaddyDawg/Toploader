@@ -23,8 +23,10 @@
 
   let lastResult = null;
   let selected = new Set();
+  let adding = false;
   let catalogs = null;
   let catalogsPromise = null;
+  const SAVE_WAIT_MS = 20000;
 
   function escapeHtml(s) {
     return String(s)
@@ -115,9 +117,8 @@
       });
     }
     document.getElementById("addSetFilters")?.removeAttribute("hidden");
-    document.getElementById("addSetActions")?.removeAttribute("hidden");
     setStatus(
-      `${result.set_name}: ${result.card_count} cards. Tick the ones you want, then tap Add these cards.`
+      `${result.set_name}: ${result.card_count} cards. Tick the ones you want, then tap the blue Add button.`
     );
     renderPicker();
   }
@@ -169,6 +170,7 @@
     if (!cards.length) {
       list.innerHTML =
         '<div class="empty">No cards match that search.</div>';
+      updateSelectedCount();
       return;
     }
 
@@ -214,9 +216,43 @@
     updateSelectedCount();
   }
 
+  /** Keep the Add bar in step with the ticks: it shows only while something is ticked. */
   function updateSelectedCount() {
+    const cards = selected.size === 1 ? "1 card" : `${selected.size} cards`;
     const el = document.getElementById("addSetSelectedCount");
-    if (el) el.textContent = selected.size === 1 ? "1 card ticked" : `${selected.size} cards ticked`;
+    if (el) el.textContent = `${cards} ticked`;
+    const btn = document.getElementById("addSetAddBtn");
+    if (btn) {
+      btn.textContent = adding ? `Adding ${cards}…` : `Add ${cards}`;
+      btn.disabled = adding;
+    }
+    const bar = document.getElementById("addSetActions");
+    if (bar) bar.hidden = !selected.size;
+    document.getElementById("viewAddSet")?.classList.toggle("has-ticks", selected.size > 0);
+    setAddError("");
+  }
+
+  /** Shown in the Add bar, because the status line may be scrolled off the screen. */
+  function setAddError(msg) {
+    const el = document.getElementById("addSetError");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = !msg;
+  }
+
+  /** Save the cards; a dropped connection comes back as an error instead of hanging. */
+  async function saveCards(rows) {
+    let timer = 0;
+    const slow = new Promise(resolve => {
+      timer = setTimeout(resolve, SAVE_WAIT_MS, { ok: false, error: "No answer after 20 seconds" });
+    });
+    try {
+      return await Promise.race([showSync.addWishlistCards(rows), slow]);
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function resolveFromCatalogFallback(q) {
@@ -243,6 +279,7 @@
     setStatus("Finding that set…");
     selected = new Set();
     lastResult = null;
+    updateSelectedCount();
 
     // Prefer local catalogs for the big new sets (TCGCSV is incomplete / sealed-only).
     try {
@@ -299,6 +336,7 @@
   }
 
   async function addSelected() {
+    if (adding) return;
     if (!lastResult) {
       setStatus("Find a set first.", true);
       return;
@@ -330,42 +368,29 @@
       .filter(Boolean);
 
     setStatus(`Adding ${rows.length} card${rows.length === 1 ? "" : "s"}…`);
-    const result = await showSync.addWishlistCards(rows);
+    adding = true;
+    updateSelectedCount();
+    const result = await saveCards(rows);
+    adding = false;
+    updateSelectedCount();
     if (!result.ok) {
-      setStatus(result.error || "Could not save wishlist.", true);
+      const raw = String(result.error || "could not save");
+      const offline = /fetch|network|load failed|sync not ready|no answer/i.test(raw);
+      const why = offline ? "no connection" : raw;
+      setStatus("Those cards were not added.", true);
+      setAddError(`Not added: ${why}. Check your signal and try again, or reopen the app.`);
       return;
     }
     setStatus(
       `Added ${result.count} card${result.count === 1 ? "" : "s"}. Looking up prices now.`
     );
-    selected = new Set();
+    rows.forEach(row => selected.delete(row.card_key));
     renderPicker();
     // Look the prices up straight away instead of one "Get price" tap per card.
     showSync.requestPriceChecks(rows).catch(() => {});
     if (typeof window.chaseOnWishlistChanged === "function") {
       window.chaseOnWishlistChanged();
     }
-  }
-
-  function selectAllVisible() {
-    if (!lastResult) return;
-    const chaseOnly = document.getElementById("addSetChaseOnly")?.checked === true;
-    const q = (document.getElementById("addSetCardSearch")?.value || "").trim().toLowerCase();
-    (lastResult.cards || []).forEach(card => {
-      if (chaseOnly && !isChase(card.rarity)) return;
-      if (
-        q &&
-        ![card.name, card.number, card.rarity, card.set_name]
-          .join(" ")
-          .toLowerCase()
-          .includes(q)
-      ) {
-        return;
-      }
-      const key = cardKeyFor(card);
-      if (!haveLabel(key)) selected.add(key);
-    });
-    renderPicker();
   }
 
   function clearSelection() {
@@ -385,7 +410,6 @@
     document.getElementById("addSetChaseOnly")?.addEventListener("change", renderPicker);
     document.getElementById("addSetCardSearch")?.addEventListener("input", renderPicker);
     document.getElementById("addSetAddBtn")?.addEventListener("click", addSelected);
-    document.getElementById("addSetSelectVisible")?.addEventListener("click", selectAllVisible);
     document.getElementById("addSetClearSel")?.addEventListener("click", clearSelection);
     // Warm the catalog cache; ignore failures until user taps.
     loadCatalogs().catch(() => {});
